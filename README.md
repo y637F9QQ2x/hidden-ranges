@@ -23,8 +23,8 @@ Ninja user plugins folder. Binary Ninja 6.0 (build 10601) or later is required.
 All commands are in the `Plugins > Hidden Ranges` menu and the command palette.
 
 - `Plugins > Hidden Ranges > Hide Selection...` collapses the selected address range. You are asked for a
-  label; an empty answer uses the symbol at the start of the range, the name of the containing function
-  (`in <function>`) or `hidden`.
+  label; an empty answer uses the demangled short name of the symbol at the start of the range, of the
+  containing function (`in <function>`), or `hidden` (a default label is cut to 80 characters).
 - `Plugins > Hidden Ranges > Hide Basic Block...` collapses the basic block under the cursor, with the same
   label prompt.
 - `Plugins > Hidden Ranges > Unhide at Cursor` shows the hidden range that contains the cursor again. Put the
@@ -34,7 +34,7 @@ All commands are in the `Plugins > Hidden Ranges` menu and the command palette.
   Nothing is forgotten; the toggle lasts until the view is closed.
 - `Plugins > Hidden Ranges > Hide Padding...` looks at the gaps between functions in executable segments and
   finds the filler right after one function and right before the next: `int3` (`0xCC`), `nop` and the
-  multi-byte NOP encodings compilers emit for alignment, the 32-bit `lea esi, [esi]` style forms of GCC and the
+  multi-byte NOP encodings compilers emit for alignment (including MSVC's `66 66 0F 1F 84 ...` forms), the 32-bit `lea esi, [esi]` style forms of GCC and the
   `lea ecx, [ecx]`, `lea esp, [esp]`, `lea ebx, [ebx]` and `mov eax, eax` forms of MSVC on x86, the
   NOP words of AArch64, ARM and Thumb, and (optionally) zero bytes. It runs in the background, tells you how
   many runs and bytes it found, and hides them only after you agree. Each run is labelled
@@ -68,13 +68,22 @@ All settings are in the `hidden_ranges` group (Settings > Hidden Ranges).
   views are drawn unchanged.
 - In linear view, Binary Ninja renders each function or data region separately, so a range that spans
   several of them shows one summary line in each. The byte count on a summary line is always the size of the
-  whole range.
+  whole range. Hex-dump lines between functions (each drawn by Binary Ninja as its own object) are joined:
+  a range over several of them shows a single summary line, at its first hex line, and that line leaves out
+  the data-line count it cannot see. A hex line is hidden only when one range covers all of its bytes: a hex
+  line that also holds bytes of no range, or of two ranges (a range that starts or ends partway through it),
+  stays visible, and a range that ends on such a line has its summary line right after it, so every range
+  still shows exactly one summary line.
 - A basic block in graph view whose lines are all hidden keeps its node and edges and shows the summary line
   as its only line.
 - Hide Padding reports filler only at the two ends of a gap between functions, never filler in the middle of
   a gap that also holds other bytes. In a gap that holds a symbol or data variable, only the filler before
   the first of them is considered. Gaps before the first and after the last function of a segment are not
   examined. Other architectures than x86, x86-64, AArch64, ARM and Thumb get zero-byte padding only.
+- A hole between two address ranges of one function (for example dead code after a `jmp`) is handled
+  apart from gaps between functions: there only an `int3` or NOP run right after the earlier block is
+  reported. Bytes that end at the later block (they can be the tail of an instruction) and zero bytes are
+  left out.
 - When zero bytes count as padding, a run that ends (or starts) next to other bytes inside a gap keeps zero
   bytes only on the side of the function: zero bytes between `int3` or NOP filler and the other bytes may
   belong to a table or literal pool, so they are left visible. A gap that is filler from end to end is
@@ -102,6 +111,8 @@ All settings are in the `hidden_ranges` group (Settings > Hidden Ranges).
   gaps may be missed.
 - Labels are one line of at most 200 characters; longer labels are shortened and the log says so.
 - The Toggle state is not saved; a reopened database shows its ranges collapsed.
+- Hiding and unhiding cannot be undone with Edit > Undo: Binary Ninja 6.0 does not undo changes to the view
+  metadata that holds the ranges. Use Unhide at Cursor or Unhide All instead.
 - Stored entries that cannot be read (malformed, or past the limit of 100000 ranges) are skipped when the
   view is opened, and the log says how many. The next change to the hidden ranges stores only the ranges that
   were read, so the skipped entries are then gone for good.

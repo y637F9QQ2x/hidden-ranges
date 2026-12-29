@@ -5,7 +5,11 @@ x86 ``int3`` (``0xCC``) or ``nop`` (``0x90``) bytes, the multi-byte NOP forms
 the Intel and AMD optimisation manuals recommend (``0F 1F ...`` with ``66``
 prefixes), architecture NOP words on ARM, or zero bytes.  A *gap* is the
 hole between the end of one function's code and the start of the next one in
-the same segment.  This module reports the run of filler that starts right
+the same segment.  A hole between two address ranges of ONE function (dead code
+after a ``jmp``, a jump table) is an *inner* gap (:func:`inner_gaps`): there only
+the ``int3``/NOP run right after the earlier block is reported, never a run that
+ends at the later block (it may be the tail of a dead instruction) and never zero
+bytes.  This module reports the run of filler that starts right
 after the earlier function and the run that ends right before the later one
 (one run when the whole gap is filler).  Filler in the middle of a gap that
 also holds other bytes is not reported: there it may be data.
@@ -60,6 +64,10 @@ _X86_64_NOPS = (
     b"\x0f\x1f\x80\x00\x00\x00\x00",
     b"\x0f\x1f\x84\x00\x00\x00\x00\x00",
     b"\x66\x0f\x1f\x84\x00\x00\x00\x00\x00",
+) + tuple(
+    # MSVC pads with "66 66 0F 1F 84 00 00 00 00 00" (10 bytes) and longer: more 0x66 prefixes in front of the
+    # 8-byte "nop dword [rax+rax*1+0x0]" (at most 15 bytes in all, the x86 instruction length limit)
+    b"\x66" * count + b"\x0f\x1f\x84\x00\x00\x00\x00\x00" for count in range(2, 8)
 ) + tuple(b"\x66" * count + b"\x2e\x0f\x1f\x84\x00\x00\x00\x00\x00" for count in range(1, 7))
 
 # 32-bit GCC and binutils also pad with "lea esi, [esi]" style no-ops and "mov esi, esi"; 32-bit MSVC pads
@@ -217,7 +225,8 @@ def leading_run(data: Sequence[int], profile: FillerProfile, zero: bool = True, 
     """``(length, kind)`` of the filler that starts ``data`` (``(0, "")`` when there is none).
 
     Filler tokens are matched longest first; the x86 NOP encodings never
-    share a prefix with each other or with ``int3``, so the match is unique.
+    share a prefix with each other or with ``int3`` (``66 66 0F 1F 84 ...``
+    and ``66 66 2E 0F 1F 84 ...`` differ in their third byte), so the match is unique.
     Runs of one repeated filler byte are skipped at C speed; ``poll`` (if
     given) is called at least once per :data:`POLL_BYTES` bytes examined, so
     a caller can cancel by raising from it.  Memory use is constant.
@@ -368,6 +377,10 @@ class Gap:
     some bytes of the gap could not be read (a failed or short read): filler there may be missing, and
     :func:`find_padding` counts such gaps so the result is reported as "at least".
 
+    ``inner`` marks a hole inside one function's body (:func:`inner_gaps`): only its leading run of
+    ``int3`` or NOP filler is reported (a leading run starts where a basic block ends, at an instruction
+    boundary; a trailing run may be the tail of a dead instruction, zero bytes may be the function's data).
+
     ``head_cut`` (``tail_cut``) says that the bytes right after ``head`` (right before ``tail``) were not
     read because of the caller's per-gap read limit, not because the gap or a symbol ends there.  A run
     that reaches such a cut may continue past it: :func:`scan_gap_limited` reports the gap as limited
@@ -383,6 +396,7 @@ class Gap:
     unread: bool = False
     head_cut: bool = False
     tail_cut: bool = False
+    inner: bool = False
 
 
 def _zero_prefix(data: bytes, poll: Poll) -> int:
@@ -492,6 +506,10 @@ def scan_gap_limited(gap: Gap, profile: FillerProfile, zero: bool = True,
     start, end = check_interval(gap.start, gap.end)
     if len(gap.head) > end - start or len(gap.tail) > end - start:
         raise RangeError(f"gap {start:#x}-{end:#x} holds more bytes than its size")
+    if gap.inner:
+        # inside one function: the leading int3/NOP run only (see ``Gap.inner``)
+        zero = False
+        gap = replace(gap, tail=b"", tail_allowed=False, tail_cut=False)
     gap = _joined_gap(gap, end - start)
     poll = poll if poll is not None else gap.poll
     whole = not gap.tail and len(gap.head) == end - start
@@ -579,6 +597,24 @@ def drop_gaps_containing(gaps: Sequence[Tuple[int, int]],
         else:
             kept.append((low, high))
     return kept, dropped
+
+
+def inner_gaps(gaps: Sequence[Tuple[int, int]], owned: Iterable[Tuple[int, int, object]]) -> Set[Tuple[int, int]]:
+    """The gaps of ``gaps`` that are holes inside ONE function's body, not filler between two functions.
+
+    ``owned`` holds ``(low, high, owner)`` per address range of a function (``owner`` identifies the
+    function).  A gap whose code before it ends a range of some function and whose code after it starts a
+    range of the SAME function lies between two of that function's basic blocks: its bytes may be dead code
+    of the function (an instruction after a ``jmp`` whose last bytes look like filler, ``... 90 00 00 00``)
+    or its data (a jump table).  :func:`scan_gap` reports only the leading ``int3``/NOP run of such a gap
+    (mark it with ``Gap.inner``).  Work is ``O(ranges + gaps)``.
+    """
+    ending: Dict[int, Set[object]] = {}
+    starting: Dict[int, Set[object]] = {}
+    for low, high, owner in owned:
+        ending.setdefault(high, set()).add(owner)
+        starting.setdefault(low, set()).add(owner)
+    return {(low, high) for low, high in gaps if ending.get(low, set()) & starting.get(high, set())}
 
 
 @dataclass(frozen=True)

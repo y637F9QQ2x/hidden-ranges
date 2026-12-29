@@ -23,9 +23,7 @@ YES = bn.MessageBoxButtonResult.YesButton
 NO = bn.MessageBoxButtonResult.NoButton
 
 
-# --------------------------------------------------------------------------
 # core properties
-# --------------------------------------------------------------------------
 
 
 def _random_extents(rng):
@@ -92,9 +90,7 @@ def test_continued_scan_says_so():
     assert "Run Hide Padding again" in report_core.gap_limit_note(3)
 
 
-# --------------------------------------------------------------------------
 # adapter and task: the gap limit no longer repeats the same gaps forever
-# --------------------------------------------------------------------------
 
 
 def _many_gaps_view(count=6):
@@ -197,9 +193,7 @@ def test_scan_padding_ignores_a_bad_start():
     assert len(bn_adapter.scan_padding(bv, bn_adapter.PaddingOptions(), None, 0x1020).runs) == 1
 
 
-# --------------------------------------------------------------------------
 # fault injection: one unreadable function or segment never ends the scan
-# --------------------------------------------------------------------------
 
 
 class Broken(RuntimeError):

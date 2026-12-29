@@ -96,7 +96,7 @@ class RangeSet:
         self._starts: List[int] = []
         self.max_ranges = max_ranges
 
-    # -- construction -------------------------------------------------------------
+    # construction
 
     @classmethod
     def from_ranges(cls, ranges: Iterable[HiddenRange], max_ranges: int = MAX_RANGES) -> Tuple["RangeSet", int]:
@@ -139,7 +139,7 @@ class RangeSet:
         other._starts = list(self._starts)
         return other
 
-    # -- queries ------------------------------------------------------------------
+    # queries
 
     def __len__(self) -> int:
         return len(self._ranges)
@@ -214,7 +214,7 @@ class RangeSet:
             high = bisect.bisect_left(self._starts, end)
         return low, max(low, high)
 
-    # -- changes ------------------------------------------------------------------
+    # changes
 
     def _replace(self, low: int, high: int, pieces: Sequence[HiddenRange]) -> None:
         if len(self._ranges) - (high - low) + len(pieces) > self.max_ranges:

@@ -39,9 +39,7 @@ X86 = PROFILES["x86"]
 ALL_PROFILES = list(PROFILES.values()) + [padding_core.GENERIC]
 
 
-# --------------------------------------------------------------------------
 # incompleteness reaches every message (property over all combinations)
-# --------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("truncated, gaps_truncated, unread", list(itertools.product([False, True], repeat=3)))
@@ -144,9 +142,7 @@ def test_partial_hide_message_text():
         "visible (see the log). Unhide some ranges to make room.")
 
 
-# --------------------------------------------------------------------------
 # zero bytes on the side of the unknown bytes of a gap
-# --------------------------------------------------------------------------
 
 
 def test_table_zero_bytes_before_trailing_filler_are_not_padding():

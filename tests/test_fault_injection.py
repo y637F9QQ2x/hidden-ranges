@@ -233,9 +233,7 @@ def test_padding_property_random_user_ranges():
             assert all(address in after for address in range(run.start, run.end))
 
 
-# --------------------------------------------------------------------------
 # commands
-# --------------------------------------------------------------------------
 
 
 COMMANDS = {

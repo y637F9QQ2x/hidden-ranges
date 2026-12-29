@@ -26,9 +26,7 @@ X64 = PROFILES["x86_64"]
 ALL_PROFILES = list(PROFILES.values()) + [padding.GENERIC]
 
 
-# --------------------------------------------------------------------------
 # the plain per-byte algorithm (the specification the fast scans must match)
-# --------------------------------------------------------------------------
 
 
 def _plain_token(data, position, profile, zero):

@@ -2,9 +2,12 @@
 
 * The hidden ranges of a view live in ``bv`` metadata as versioned JSON
   (``hidden_ranges.state``) next to a revision string
-  (``hidden_ranges.revision``).  Every change writes both in one undoable
-  transaction; the render layer re-reads the state only when the revision
-  differs from the one it cached, so an undo is picked up as well.
+  (``hidden_ranges.revision``).  Every change writes both inside one
+  ``undoable_transaction`` (where the API has it); the render layer re-reads
+  the state only when the revision differs from the one it cached.  Undo is
+  NOT supported: Binary Ninja 6.0 does not record ``store_metadata`` calls
+  in its undo history, so Edit > Undo does not bring back an earlier set of
+  hidden ranges (use Unhide or Unhide All instead).
 * :func:`make_render_layer_class` builds the ``RenderLayer`` that collapses
   each hidden range in linear and graph disassembly to one summary line.
 * :func:`scan_padding` reads the gaps between functions for the padding
@@ -18,7 +21,7 @@ import contextlib
 import os
 import threading
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import binaryninja as bn
@@ -50,9 +53,7 @@ class Cancelled(Exception):
     """Raised by a progress callback when the user cancels a background task."""
 
 
-# --------------------------------------------------------------------------
 # per-view state
-# --------------------------------------------------------------------------
 
 
 @dataclass
@@ -207,7 +208,9 @@ def check_writable(state: ViewState) -> None:
 
 
 def _write(bv: Any, action: str, change: Callable[[], None]) -> None:
-    """Run ``change`` in one undo step; any failure becomes :class:`StoreError` and the cache is dropped."""
+    """Run ``change`` inside the view's ``undoable_transaction`` (Binary Ninja 6.0 does not undo metadata writes,
+    so this groups the writes but makes no undo step); any failure becomes :class:`StoreError` and the cache is
+    dropped."""
     try:
         with _undo_group(bv):
             change()
@@ -229,7 +232,7 @@ def writable_state(bv: Any) -> ViewState:
 
 
 def save(bv: Any, ranges: RangeSet, base: Optional[ViewState] = None) -> ViewState:
-    """Write ``ranges`` to the view's metadata (one undo step) and cache them.
+    """Write ``ranges`` to the view's metadata (not undoable in Binary Ninja 6.0) and cache them.
 
     ``base`` is the state ``ranges`` were computed from (read now when not given).  It must be
     writable, and the metadata must still hold its revision: a change computed from a state that
@@ -288,9 +291,7 @@ def refresh(bv: Any, changed: Sequence[Tuple[int, int]]) -> None:
         log_once(f"{TITLE}: could not request a redraw ({type(exc).__name__}: {exc})")
 
 
-# --------------------------------------------------------------------------
 # operations behind the commands
-# --------------------------------------------------------------------------
 
 
 def view_name(bv: Any) -> str:
@@ -301,15 +302,46 @@ def view_name(bv: Any) -> str:
     return name or "this view"
 
 
+#: Longest default label (a demangled C++ name can be long); a longer one is cut and ends in ``...``.
+MAX_DEFAULT_LABEL = 80
+
+
+def _symbol_name(symbol: Any) -> str:
+    """The readable name of ``symbol``: its demangled short name (``Class::method``), else its raw name.
+
+    ``Symbol.name`` (and ``Function.name``) is the RAW name in Binary Ninja, mangled for C++ (``?Run@App@@...``).
+    """
+    for attribute in ("short_name", "full_name", "name"):
+        try:
+            value = getattr(symbol, attribute, None)
+        except Exception:  # noqa: BLE001 - try the next form
+            continue
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def _short_label(text: str) -> str:
+    text = clean_label(text)
+    if len(text) > MAX_DEFAULT_LABEL:
+        text = text[: MAX_DEFAULT_LABEL - 3].rstrip() + "..."
+    return text
+
+
 def default_label(bv: Any, start: int) -> str:
-    """The symbol at ``start``, else ``in <function>``, else ``hidden``."""
+    """The symbol at ``start``, else ``in <function>``, else ``hidden`` (demangled short names, at most
+    :data:`MAX_DEFAULT_LABEL` characters)."""
     try:
         symbol = bv.get_symbol_at(start)
-        if symbol is not None and symbol.name:
-            return clean_label(symbol.name)
+        name = _symbol_name(symbol) if symbol is not None else ""
+        if name:
+            return _short_label(name)
         functions = bv.get_functions_containing(start)
         if functions:
-            return clean_label(f"in {functions[0].name}")
+            function = functions[0]
+            name = _symbol_name(getattr(function, "symbol", None)) or _symbol_name(function)
+            if name:
+                return _short_label(f"in {name}")
     except Exception:  # noqa: BLE001 - a label is only a convenience
         pass
     return DEFAULT_LABEL
@@ -426,9 +458,7 @@ def report(bv: Any) -> Tuple[str, str, List[str]]:
             report_core.plain_text(state.ranges, name, state.shown), lines)
 
 
-# --------------------------------------------------------------------------
 # padding scan
-# --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -481,6 +511,7 @@ class _Extents:
     extents: List[Tuple[int, int]]
     segments: List[Tuple[int, int]]
     unknown_starts: List[int]  # functions whose address ranges could not be read, known by their start
+    owned: List[Tuple[int, int, int]] = field(default_factory=list)  # (low, high, function number) per range
     unlisted: int = 0  # functions or segments that could not be read at all
     first: Optional[str] = None  # the first failure, for the log
 
@@ -512,6 +543,7 @@ def _collect_extents(bv: Any, progress: Optional[Progress]) -> _Extents:
             extents, dropped = [], 0
         else:
             found.extents += extents
+            found.owned += [(low, high, number) for low, high in extents]
             if dropped or not extents:
                 _element_failed(found, "function", ValueError(f"{dropped} invalid of {dropped + len(extents)} "
                                                               "address ranges"))
@@ -686,6 +718,8 @@ def scan_padding(bv: Any, options: PaddingOptions, progress: Optional[Progress] 
                  f"{len(gaps) + 1} exist); padding after them is not looked for, so the runs found are a lower "
                  "bound; run Hide Padding again to scan the next gaps")
     gaps, skipped_gaps = padding_core.drop_gaps_containing(gaps, found.unknown_starts)
+    # a hole between two address ranges of one function: only its leading int3/NOP run can be padding
+    inner = padding_core.inner_gaps(gaps, found.owned)
     if found.unlisted:
         log_warn(f"{TITLE}: the address ranges of {found.unlisted} functions or segments of {view_name(bv)} could "
                  f"not be read (first: {found.first}); {skipped_gaps} gaps next to them were not examined, so the "
@@ -697,7 +731,8 @@ def scan_padding(bv: Any, options: PaddingOptions, progress: Optional[Progress] 
     def gap_stream() -> Iterator[padding_core.Gap]:
         for number, (start, end) in enumerate(gaps):
             ticker.gap(number)
-            yield _gap(bv, start, end, limit, profile, options.zero, ticker, failures)
+            gap = _gap(bv, start, end, limit, profile, options.zero, ticker, failures)
+            yield replace(gap, inner=True) if (start, end) in inner else gap
 
     scan = padding_core.find_padding(gap_stream(), profile, options.min_size, options.zero, hidden=hidden.ranges)
     # the gap limit is part of the result, so every message about it says "at least" and why
@@ -727,9 +762,7 @@ def scan_padding(bv: Any, options: PaddingOptions, progress: Optional[Progress] 
     return scan
 
 
-# --------------------------------------------------------------------------
 # render layer
-# --------------------------------------------------------------------------
 
 
 def _line_kind(line_type: Any) -> str:
@@ -788,12 +821,57 @@ def _linear_summary(summary: render_core.Summary, first: Any) -> Any:
                                     summary_line(summary, first.contents), getattr(first, "view", None))
 
 
-def filter_linear_lines(obj: Any, lines: List[Any]) -> List[Any]:
-    """Linear view: collapse the hidden code and data lines of one linear view object."""
+def _object_name(obj: Any) -> Any:
+    return getattr(getattr(obj, "identifier", None), "name", None)
+
+
+def _neighbour_start(neighbour: Any, name: Any) -> Optional[int]:
+    """Where ``neighbour`` starts, when it is a linear view object of the same kind (``name``) as the one drawn."""
+    if neighbour is None or name is None or _object_name(neighbour) != name:
+        return None
+    start = getattr(neighbour, "start", None)
+    return start if is_address(start) else None
+
+
+def _with_data_ends(infos: List[render_core.LineInfo], obj: Any) -> List[render_core.LineInfo]:
+    """``infos`` with the end of every data line: the next higher line address in the object, else the end of
+    the object.  A hex-dump line covers several bytes, so whether it may be hidden depends on all of them."""
+    try:
+        object_end = getattr(obj, "end", None)
+    except Exception:  # noqa: BLE001 - without it the last data line goes by its address alone
+        object_end = None
+    # walking up: ``above`` is the lowest line address seen so far, ``bound`` the end of a line at ``above``
+    above: Optional[int] = None
+    bound: Optional[int] = object_end if is_address(object_end) else None
+    result = list(infos)
+    for index in range(len(infos) - 1, -1, -1):
+        info = infos[index]
+        address = info.address
+        if not is_address(address) or info.kind not in render_core.CONTENT_KINDS:
+            continue
+        if above is None or address < above:  # type: ignore[operator]
+            if above is not None:
+                bound = above
+            above = address
+        elif address > above:  # out of order: no end known
+            continue
+        if info.kind == render_core.KIND_DATA and bound is not None and bound > address:  # type: ignore[operator]
+            result[index] = replace(info, end=bound)
+    return result
+
+
+def filter_linear_lines(obj: Any, lines: List[Any], prev_obj: Any = None, next_obj: Any = None) -> List[Any]:
+    """Linear view: collapse the hidden code and data lines of one linear view object.
+
+    Binary Ninja draws each hex-dump line between functions as its own object and calls the render layer once
+    per object, so a data range over several of them would get one summary line per object.  ``prev_obj`` and
+    ``next_obj`` (the objects drawn directly above and below) let the summary appear once, in the object where
+    the range is first drawn, with the lines of the other objects hidden (see ``render_core.join_neighbours``).
+    """
     if not lines:
         return lines
-    identifier = getattr(obj, "identifier", None)
-    if getattr(identifier, "name", None) in IL_BODY_OBJECTS:
+    name = _object_name(obj)
+    if name in IL_BODY_OBJECTS:
         return lines
     view = _linear_view(lines)
     if view is None:
@@ -807,9 +885,12 @@ def filter_linear_lines(obj: Any, lines: List[Any]) -> List[Any]:
             return lines  # an IL linear view: only disassembly is collapsed
         contents = getattr(line, "contents", None)
         infos.append(render_core.LineInfo(getattr(contents, "address", None), _line_kind(getattr(line, "type", None))))
-    plan = render_core.plan_lines(infos, state.ranges)
+    infos = _with_data_ends(infos, obj)
+    next_start = _neighbour_start(next_obj, name)
+    plan = render_core.plan_lines(infos, state.ranges, next_start)
     if not plan.changed:
         return lines
+    plan = render_core.join_neighbours(plan, infos, _neighbour_start(prev_obj, name), next_start)
     return render_core.apply_plan(plan, lines, _linear_summary)
 
 
@@ -836,7 +917,7 @@ def make_render_layer_class() -> Optional[type]:
 
         def apply_to_linear_view_object(self, obj: Any, prev: Any, next: Any, lines: List[Any]) -> List[Any]:
             try:
-                return filter_linear_lines(obj, lines)
+                return filter_linear_lines(obj, lines, prev, next)
             except Exception as exc:  # noqa: BLE001
                 log_once(f"{TITLE}: render layer failed in linear view ({type(exc).__name__}: {exc}); "
                          "lines left unchanged")

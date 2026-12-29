@@ -31,9 +31,7 @@ def _warns():
     return [text for level, text in bn.LOG if level == "warn"]
 
 
-# --------------------------------------------------------------------------
 # core: limited gaps (property)
-# --------------------------------------------------------------------------
 
 
 def _limited_gap(data: bytes, limit: int, start: int = 0x1000) -> Gap:
@@ -128,9 +126,7 @@ def test_limited_reaches_every_message(runs):
     assert "1 gap " in report_core.limited_note(1)
 
 
-# --------------------------------------------------------------------------
 # adapter and task: the limit is reported
-# --------------------------------------------------------------------------
 
 
 def _filler_view(gap: bytes):
@@ -184,9 +180,7 @@ def test_hide_padding_preview_says_at_least_for_a_limited_gap():
     assert any("Found at least 2" in text and "Padding Gap Read Limit" in text for text in asked)
 
 
-# --------------------------------------------------------------------------
 # fault injection: unknown function and segment extents (centralized in _collect_extents)
-# --------------------------------------------------------------------------
 
 
 class _Range:
@@ -273,9 +267,7 @@ def test_fault_injection_over_every_function_never_reports_its_code():
         assert scan.complete is (not broken)
 
 
-# --------------------------------------------------------------------------
 # registration is never repeated
-# --------------------------------------------------------------------------
 
 
 def test_register_after_a_failing_render_layer_registers_nothing_twice(monkeypatch):

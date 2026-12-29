@@ -158,7 +158,6 @@ def test_function_collection_polls_for_cancel():
         bn_adapter.scan_padding(bv, bn_adapter.PaddingOptions(), cancel)
 
 
-# --------------------------------------------------------------------------
 # List Hidden Ranges: the log holds every range the report points to
 
 
@@ -174,7 +173,6 @@ def test_log_holds_every_range_past_the_report_rows():
     assert not any("more ranges" in line for line in lines)
 
 
-# --------------------------------------------------------------------------
 # per-view state cache
 
 

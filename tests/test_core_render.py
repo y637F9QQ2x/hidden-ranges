@@ -15,6 +15,7 @@ from hidden_ranges.core.render import (
     RenderPlan,
     Summary,
     apply_plan,
+    join_neighbours,
     plan_lines,
     summary_text,
     summary_tokens,
@@ -156,3 +157,56 @@ def test_random_plans_hide_exactly_the_content_in_ranges(seed):
     # each summary sits where its first hidden line was
     order = [step if isinstance(step, int) else step.position for step in plan.steps]
     assert order == sorted(order)
+
+
+# join_neighbours: one summary per range across linear view objects
+
+
+def _plan(lines, ranges):
+    return plan_lines(lines, ranges), lines
+
+
+def test_join_neighbours_drops_a_data_summary_continued_from_the_object_above():
+    ranges = _ranges((0x100E, 0x1021, "pad"))
+    plan, lines = _plan([data(0x1010)], ranges)
+    joined = join_neighbours(plan, lines, 0x100E, 0x1020)
+    assert joined.steps == () and joined.hidden == 1
+    assert apply_plan(joined, ["line"], lambda summary, first: "summary") == []
+
+
+def test_join_neighbours_keeps_the_summary_where_the_range_is_first_drawn():
+    ranges = _ranges((0x100E, 0x1021, "pad"))
+    plan, lines = _plan([data(0x100E)], ranges)
+    # above: a line before the range; below: the range goes on, so the data-line count is left out
+    joined = join_neighbours(plan, lines, 0x1000, 0x1010)
+    (summary,) = joined.summaries
+    assert summary.data_lines == 0 and summary_text(summary) == "... hidden 19 bytes: pad"
+    # nothing of the range below: the count stays
+    alone = join_neighbours(plan, lines, 0x1000, 0x1021)
+    assert alone.summaries[0].data_lines == 1
+    assert join_neighbours(plan, lines, None, None) == plan
+
+
+def test_join_neighbours_only_touches_the_first_and_last_summary():
+    ranges = _ranges((0x1000, 0x1010, "a"), (0x1010, 0x1020, "b"), (0x1020, 0x1030, "c"))
+    lines = [data(0x1008), other(None), data(0x1010), data(0x1018), other(None), data(0x1020)]
+    plan = plan_lines(lines, ranges)
+    assert [s.range.label for s in plan.summaries] == ["a", "b", "c"]
+    joined = join_neighbours(plan, lines, 0x1000, 0x1028)
+    assert [s.range.label for s in joined.summaries] == ["b", "c"]
+    assert [s.data_lines for s in joined.summaries] == [2, 0]
+    assert joined.hidden == plan.hidden
+
+
+def test_join_neighbours_leaves_code_summaries_and_neighbours_outside_the_range():
+    ranges = _ranges((0x1000, 0x1020, "code"))
+    plan, lines = _plan([code(0x1008), code(0x100C)], ranges)
+    assert join_neighbours(plan, lines, 0x1000, 0x1010).steps == plan.steps
+    data_plan, data_lines = _plan([data(0x1008)], ranges)
+    # a neighbour that starts at or after the first line above, or at or before it below, is not a continuation
+    assert join_neighbours(data_plan, data_lines, 0x1008, 0x1008).steps == data_plan.steps
+    assert join_neighbours(data_plan, data_lines, 0x0FF0, 0x1020).steps == data_plan.steps
+    assert join_neighbours(data_plan, data_lines, True, -1).steps == data_plan.steps
+    unchanged, unchanged_lines = _plan([data(0x2000)], ranges)
+    assert join_neighbours(unchanged, unchanged_lines, 0x1000, 0x1010) is unchanged
+

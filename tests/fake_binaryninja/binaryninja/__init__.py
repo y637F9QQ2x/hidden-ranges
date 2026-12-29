@@ -24,9 +24,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 __version__ = "6.0.0-fake"
 IS_FAKE = True
 
-# ---------------------------------------------------------------------------
 # logging
-# ---------------------------------------------------------------------------
 
 LOG: List[Tuple[str, str]] = []
 
@@ -54,9 +52,7 @@ def core_ui_enabled() -> bool:
     return UI_ENABLED
 
 
-# ---------------------------------------------------------------------------
 # enums: the members used here, with the numeric values of the public API (binaryninja.enums)
-# ---------------------------------------------------------------------------
 
 
 class SymbolType(enum.IntEnum):
@@ -156,9 +152,7 @@ class RenderLayerDefaultEnableState(enum.IntEnum):
     AlwaysEnabledRenderLayerDefaultEnableState = 2
 
 
-# ---------------------------------------------------------------------------
 # settings
-# ---------------------------------------------------------------------------
 
 _SETTING_TYPES = {"array": list, "boolean": bool, "number": (int, float), "string": str, "object": dict}
 _ALLOWED_PROPERTIES = {
@@ -263,9 +257,7 @@ class Settings:
         cls.rejected = []
 
 
-# ---------------------------------------------------------------------------
 # plugin commands and background tasks
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -362,9 +354,7 @@ class BackgroundTaskThread(BackgroundTask):
         pass
 
 
-# ---------------------------------------------------------------------------
 # interaction (scripted answers)
-# ---------------------------------------------------------------------------
 
 RESPONSES: Dict[str, List[Any]] = {}
 PROMPTS: List[Tuple[str, str]] = []
@@ -410,9 +400,7 @@ for _name in ("get_text_line_input", "show_message_box", "show_markdown_report")
     setattr(interaction, _name, globals()[_name])
 sys.modules["binaryninja.interaction"] = interaction
 
-# ---------------------------------------------------------------------------
 # architectures
-# ---------------------------------------------------------------------------
 
 
 class _ArchitectureMeta(type):
@@ -428,9 +416,7 @@ class Architecture(metaclass=_ArchitectureMeta):
         return f"<arch: {self.name}>"
 
 
-# ---------------------------------------------------------------------------
 # disassembly lines and render layers
-# ---------------------------------------------------------------------------
 
 
 @dataclass
@@ -492,9 +478,27 @@ class LinearViewObjectIdentifier:
 
 
 class LinearViewObject:
-    def __init__(self, handle: Any = None, parent: Any = None, name: str = "Disassembly") -> None:
+    """Fake: ``name``, ``start`` and ``end`` stand in for what the core reports for the handle."""
+
+    def __init__(self, handle: Any = None, parent: Any = None, name: str = "Disassembly",
+                 start: int = 0, end: int = 0) -> None:
         self.handle = handle
+        self._parent = parent
         self._identifier = LinearViewObjectIdentifier(name)
+        self._start = start
+        self._end = end
+
+    @property
+    def start(self) -> int:
+        return self._start
+
+    @property
+    def end(self) -> int:
+        return self._end
+
+    @property
+    def parent(self) -> Any:
+        return self._parent
 
     @property
     def identifier(self) -> LinearViewObjectIdentifier:
@@ -557,9 +561,7 @@ class RenderLayer:
         return lines
 
 
-# ---------------------------------------------------------------------------
 # analysis objects
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -569,10 +571,13 @@ class AddressRange:
 
 
 class CoreSymbol:
-    def __init__(self, sym_type: SymbolType, addr: int, short_name: str) -> None:
+    """Like the real one: ``name`` is the RAW (possibly mangled) name, ``short_name``/``full_name`` demangled."""
+
+    def __init__(self, sym_type: SymbolType, addr: int, short_name: str, raw_name: Optional[str] = None) -> None:
         self._type = sym_type
         self._address = addr
         self._name = short_name
+        self._raw = raw_name if raw_name is not None else short_name
 
     @property
     def type(self) -> SymbolType:
@@ -584,6 +589,18 @@ class CoreSymbol:
 
     @property
     def name(self) -> str:
+        return self._raw
+
+    @property
+    def raw_name(self) -> str:
+        return self._raw
+
+    @property
+    def short_name(self) -> str:
+        return self._name
+
+    @property
+    def full_name(self) -> str:
         return self._name
 
 
@@ -620,10 +637,12 @@ class BasicBlock:
 
 
 class Function:
-    def __init__(self, view: "BinaryView", start: int, name: str, ranges: List[Tuple[int, int]]) -> None:
+    def __init__(self, view: "BinaryView", start: int, name: str, ranges: List[Tuple[int, int]],
+                 raw_name: Optional[str] = None) -> None:
         self._view = view
         self._start = start
         self._name = name
+        self._symbol = CoreSymbol(SymbolType.FunctionSymbol, start, name, raw_name)
         self._ranges = [AddressRange(low, high) for low, high in ranges]
         self.updates_required = 0
 
@@ -637,7 +656,11 @@ class Function:
 
     @property
     def name(self) -> str:
-        return self._name
+        return self._symbol.name  # the real Function.name is its symbol's RAW name
+
+    @property
+    def symbol(self) -> CoreSymbol:
+        return self._symbol
 
     @property
     def address_ranges(self) -> List[AddressRange]:
@@ -704,7 +727,7 @@ class BinaryView:
         self.transactions = 0
         self.analysis_updates = 0
 
-    # -- layout and data --------------------------------------------------------
+    # layout and data
 
     @property
     def start(self) -> int:
@@ -724,7 +747,7 @@ class BinaryView:
             return b""
         return bytes(self._data[offset:offset + length])
 
-    # -- functions, blocks, symbols --------------------------------------------------
+    # functions, blocks, symbols
 
     @property
     def functions(self) -> List[Function]:
@@ -732,18 +755,20 @@ class BinaryView:
 
     def add_function(self, start: int, end: int, name: Optional[str] = None,
                      ranges: Optional[List[Tuple[int, int]]] = None,
-                     blocks: Optional[List[Tuple[int, int]]] = None) -> Function:
-        """Test helper: a function over ``[start, end)`` (or ``ranges``), with basic blocks and a symbol."""
-        function = Function(self, start, name or f"sub_{start:x}", ranges or [(start, end)])
+                     blocks: Optional[List[Tuple[int, int]]] = None, raw_name: Optional[str] = None) -> Function:
+        """Test helper: a function over ``[start, end)`` (or ``ranges``), with basic blocks and a symbol
+        (``raw_name``: its mangled name, ``name`` the demangled short name)."""
+        function = Function(self, start, name or f"sub_{start:x}", ranges or [(start, end)], raw_name)
         self._functions.append(function)
         for low, high in blocks or [(start, end)]:
             self._blocks.append(BasicBlock(low, high, self, function))
         if name is not None:
-            self._symbols.append(CoreSymbol(SymbolType.FunctionSymbol, start, name))
+            self._symbols.append(CoreSymbol(SymbolType.FunctionSymbol, start, name, raw_name))
         return function
 
-    def add_symbol(self, address: int, name: str, sym_type: SymbolType = SymbolType.DataSymbol) -> None:
-        self._symbols.append(CoreSymbol(sym_type, address, name))
+    def add_symbol(self, address: int, name: str, sym_type: SymbolType = SymbolType.DataSymbol,
+                   raw_name: Optional[str] = None) -> None:
+        self._symbols.append(CoreSymbol(sym_type, address, name, raw_name))
 
     def add_data_var(self, address: int) -> None:
         self._data_vars[address] = DataVariable(self, address)
@@ -772,7 +797,7 @@ class BinaryView:
         later = [address for address in self._data_vars if address > addr]
         return min(later) if later else self.end
 
-    # -- metadata, undo, analysis -------------------------------------------------------
+    # metadata, undo, analysis
 
     def store_metadata(self, key: str, md: Any, flags: Any = None, isAuto: Optional[bool] = None) -> None:
         if not isinstance(md, (str, int, float, bool, bytes, list, dict)):
@@ -799,9 +824,7 @@ class BinaryView:
 FakeBinaryView = BinaryView
 
 
-# ---------------------------------------------------------------------------
 # test helpers
-# ---------------------------------------------------------------------------
 
 
 def _reset() -> None:

@@ -35,9 +35,7 @@ def _summary_texts(lines):
     return ["".join(token.text for token in line.tokens) for line in lines]
 
 
-# --------------------------------------------------------------------------
 # state
-# --------------------------------------------------------------------------
 
 
 def test_empty_state_and_round_trip():
@@ -136,9 +134,7 @@ def test_save_without_an_undo_api():
     assert bn_adapter.STATE_KEY in bv.metadata and bv.transactions == 0
 
 
-# --------------------------------------------------------------------------
 # operations
-# --------------------------------------------------------------------------
 
 
 def test_hide_unhide_and_refresh():
@@ -261,9 +257,7 @@ def test_report_log_lines_are_capped_with_a_count(monkeypatch):
     assert len(lines) == 3 and lines[-1] == "... and 2 more ranges (see the report)"
 
 
-# --------------------------------------------------------------------------
 # padding scan
-# --------------------------------------------------------------------------
 
 
 def _padded_view():
@@ -376,9 +370,7 @@ def test_scan_padding_reports_caps(monkeypatch):
     assert scan.truncated and any("stopped after at least 1 runs" in text for text in warnings)
 
 
-# --------------------------------------------------------------------------
 # render layer
-# --------------------------------------------------------------------------
 
 
 def test_graph_block_lines_collapse_to_a_summary():
@@ -466,6 +458,84 @@ def test_linear_view_found_through_the_function():
     bn_adapter.hide(bv, 0x1000, 0x1004, "x")
     out = bn_adapter.filter_linear_lines(bn.LinearViewObject(), [line])
     assert str(out[0]).startswith("... hidden 4 bytes / 1 instruction: x")
+
+
+def _render_linear(layer, objects):
+    """Binary Ninja's linear view: the layer is asked for one object at a time, with its neighbours."""
+    out = []
+    for index, (obj, lines) in enumerate(objects):
+        prev = objects[index - 1][0] if index else None
+        following = objects[index + 1][0] if index + 1 < len(objects) else None
+        out.extend(layer.apply_to_linear_view_object(obj, prev, following, lines))
+    return out
+
+
+def _hex_object(bv, start, end):
+    """One BN 6.0 'Hex line' object between functions: a single hex-dump line."""
+    return bn.LinearViewObject(name="Hex line", start=start, end=end), [_linear(bv, None, None, HEXDUMP, start, "cc")]
+
+
+def test_linear_range_over_several_hex_line_objects_shows_one_summary():
+    # found in real Binary Ninja 6.0: a 19-byte run over 3 hex lines showed 3 identical summary lines
+    layer = bn_adapter.make_render_layer_class()()
+    bv = _view()
+    bounds = [(0x1000, 0x100E), (0x100E, 0x1010), (0x1010, 0x1020), (0x1020, 0x1021), (0x1021, 0x1030)]
+    objects = [_hex_object(bv, start, end) for start, end in bounds]
+    bn_adapter.hide(bv, 0x100E, 0x1021, "padding (int3)")
+    out = _render_linear(layer, objects)
+    assert [str(line) for line in out] == [
+        "cc", "... hidden 19 bytes: padding (int3) [0x100e - 0x1021]", "cc"]
+    assert [line.contents.address for line in out] == [0x1000, 0x100E, 0x1021]
+    assert out[1].type == HEXDUMP
+    # a range that starts inside a hex line: the summary is at its first hidden line, once
+    bn_adapter.unhide_all(bv)
+    bn_adapter.hide(bv, 0x1005, 0x1021, "pad")
+    out = _render_linear(layer, objects)
+    assert [str(line) for line in out] == ["cc", "... hidden 28 bytes: pad [0x1005 - 0x1021]", "cc"]
+    assert out[1].contents.address == 0x100E
+    # toggled: every hex line is drawn
+    bn_adapter.set_shown(bv, True)
+    assert [line.contents.address for line in _render_linear(layer, objects)] == [start for start, _ in bounds]
+
+
+def test_linear_adjacent_ranges_over_hex_line_objects_keep_one_summary_each():
+    layer = bn_adapter.make_render_layer_class()()
+    bv = _view()
+    objects = [_hex_object(bv, start, start + 0x10) for start in (0x1000, 0x1010, 0x1020, 0x1030)]
+    bn_adapter.hide(bv, 0x1000, 0x1010, "a")
+    bn_adapter.hide(bv, 0x1010, 0x1030, "b")
+    out = _render_linear(layer, objects)
+    assert [str(line) for line in out] == [
+        "... hidden 16 bytes / 1 data line: a [0x1000 - 0x1010]",
+        "... hidden 32 bytes: b [0x1010 - 0x1030]",
+        "cc"]
+    # with no object below, the last summary counts the data lines it holds
+    single = _render_linear(layer, objects[:2])
+    assert [str(line) for line in single] == [
+        "... hidden 16 bytes / 1 data line: a [0x1000 - 0x1010]",
+        "... hidden 32 bytes / 1 data line: b [0x1010 - 0x1030]"]
+
+
+def test_linear_hex_lines_after_another_kind_of_object_keep_their_summary():
+    # the object above is a function (another kind): its own summary does not stand for the hex lines
+    bv = _view()
+    function = bv.add_function(0x1000, 0x1010, "main")
+    body = bn.LinearViewObject(name="Function Body", start=0x1000, end=0x1010)
+    hex_line = bn.LinearViewObject(name="Hex line", start=0x1010, end=0x1020)
+    bn_adapter.hide(bv, 0x1000, 0x1020, "tail")
+    lines = [_linear(bv, None, None, HEXDUMP, 0x1010, "cc")]
+    out = bn_adapter.filter_linear_lines(hex_line, lines, body, None)
+    assert [str(line) for line in out] == ["... hidden 32 bytes / 1 data line: tail [0x1000 - 0x1020]"]
+    code_lines = [_linear(bv, function, None, CODE, 0x1000)]
+    out = bn_adapter.filter_linear_lines(body, code_lines, None, hex_line)
+    assert [str(line) for line in out] == ["... hidden 32 bytes / 1 instruction: tail [0x1000 - 0x1020]"]
+    # neighbours without a usable start, or no identifier, are ignored
+    nameless = bn_adapter.filter_linear_lines(None, lines, bn.LinearViewObject(name="Hex line", start=None), None)
+    assert [str(line) for line in nameless] == ["... hidden 32 bytes / 1 data line: tail [0x1000 - 0x1020]"]
+    odd = bn.LinearViewObject(name="Hex line")
+    odd._start = True
+    out = bn_adapter.filter_linear_lines(hex_line, lines, odd, None)
+    assert [str(line) for line in out] == ["... hidden 32 bytes / 1 data line: tail [0x1000 - 0x1020]"]
 
 
 def test_render_layer_class_and_its_hooks():

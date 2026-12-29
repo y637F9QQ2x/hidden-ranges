@@ -99,7 +99,7 @@ def test_longdescription_is_shown_instead_of_the_readme(manifest):
 def test_version(manifest):
     from hidden_ranges import __version__
 
-    assert manifest["version"] == "1.0.0" == __version__
+    assert manifest["version"] == "1.0.1" == __version__
     assert VERSION_RE.match(manifest["version"])
     # plugin.json and __version__ are the only version spots: pyproject.toml has no [project] table to bump.
     assert "version" not in _read("pyproject.toml")
