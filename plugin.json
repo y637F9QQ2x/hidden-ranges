@@ -1,0 +1,30 @@
+{
+  "pluginmetadataversion": 2,
+  "name": "Hidden Ranges",
+  "type": [
+    "helper"
+  ],
+  "api": [
+    "python3"
+  ],
+  "description": "Collapse address ranges into one summary line",
+  "longdescription": "Collapse address ranges in linear and graph disassembly into one summary line, as IDA's hidden ranges do. The ranges are stored in the view's metadata and survive saving and reopening.\n\n## Features\n\n- Hide a selected address range or the basic block under the cursor, with an optional label.\n- Each hidden range is drawn as one line such as `... hidden 48 bytes / 11 instructions: label [start - end]`, by a render layer that is enabled by default.\n- Hide Padding finds int3, NOP and multi-byte NOP filler (and optionally zero bytes) right after and right before functions, shows the count, and hides it after confirmation.\n- Unhide the range at the cursor, unhide everything, or toggle all ranges into full view without forgetting them.\n- List Hidden Ranges reports every range with a link to its address.\n\n## Usage\n\n- `Plugins > Hidden Ranges > Hide Selection...`\n- `Plugins > Hidden Ranges > Hide Basic Block...`\n- `Plugins > Hidden Ranges > Unhide at Cursor`\n- `Plugins > Hidden Ranges > Unhide All`\n- `Plugins > Hidden Ranges > Toggle Hidden Ranges`\n- `Plugins > Hidden Ranges > Hide Padding...`\n- `Plugins > Hidden Ranges > List Hidden Ranges`\n\nDisassembly is collapsed; IL views are drawn unchanged. The behaviour follows IDA Pro's hidden ranges, and the render layer approach follows Boilerplate Hider; Tanto (Vector 35) offers sliced function views. No code from them is used.",
+  "license": {
+    "name": "MIT",
+    "text": "MIT License\n\nCopyright (c) 2026 Kazuma Matsumoto\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+  },
+  "platforms": [
+    "Darwin",
+    "Linux",
+    "Windows"
+  ],
+  "installinstructions": {
+    "Darwin": "Install via the Extension Manager (Plugins > Manage Extensions).",
+    "Linux": "Install via the Extension Manager (Plugins > Manage Extensions).",
+    "Windows": "Install via the Extension Manager (Plugins > Manage Extensions)."
+  },
+  "dependencies": {},
+  "version": "1.0.0",
+  "author": "Kazuma Matsumoto",
+  "minimumbinaryninjaversion": 10601
+}
